@@ -57,7 +57,7 @@ write("osdep/PortMapper.cpp", portmapper)
 
 upnp = read("ext/miniupnpc/miniupnpc.h")
 # PortMapper uses UPNPDev without the struct keyword, unlike the bundled
-# headers. Define it before their declarations.
+# headers. Add a typedef (not a macro: 'struct UPNPDev' must still parse).
 upnp = replace_once(upnp, "#ifdef __cplusplus\nextern \"C\" {\n#endif",
-                    "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#ifndef UPNPDev\n#define UPNPDev struct UPNPDev\n#endif")
+                    "#ifdef __cplusplus\nextern \"C\" {\n#endif\ntypedef struct UPNPDev UPNPDev;")
 write("ext/miniupnpc/miniupnpc.h", upnp)
