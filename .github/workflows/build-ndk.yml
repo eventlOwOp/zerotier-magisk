@@ -66,6 +66,7 @@ jobs:
           CXX=aarch64-linux-android$api_version-clang++
 
           cd ZeroTierOne
+          make clean
           make --silent -j "$(nproc)" ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 CC="$CC" CXX="$CXX" \
             DEFS="-D__GLIBC__=0" \
             EXTRA_DEPS="../deps/aarch64/libnatpmp.a ../deps/aarch64/libminiupnpc.a"
@@ -87,6 +88,7 @@ jobs:
           CXX=armv7a-linux-androideabi$api_version-clang++
 
           cd ZeroTierOne
+          make clean
           make --silent -j "$(nproc)" ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 CC="$CC" CXX="$CXX" \
             DEFS="-D__GLIBC__=0" \
             EXTRA_DEPS="../deps/armv7a/libnatpmp.a ../deps/armv7a/libminiupnpc.a"

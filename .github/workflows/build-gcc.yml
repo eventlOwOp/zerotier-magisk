@@ -5,47 +5,43 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout zerotier-magisk
         uses: actions/checkout@v4
 
-      - name: Checkout ZeroTierOne
+      - name: Checkout ZeroTierOne 1.16.2
         uses: actions/checkout@v4
         with:
           repository: zerotier/ZeroTierOne
+          ref: 1.16.2
           path: ZeroTierOne
 
       - id: commit
         uses: prompt/actions-commit-hash@v3
 
       - name: Prepare GCC Toolchain
+        timeout-minutes: 10
         run: |
-          sudo apt-get install -qqy gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf g++-aarch64-linux-gnu g++-arm-linux-gnueabihf
+          sudo apt-get update -o Acquire::Retries=2 -o Acquire::http::Timeout=20
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf \
+            g++-aarch64-linux-gnu g++-arm-linux-gnueabihf pkg-config
           rustup target add aarch64-unknown-linux-gnu
 
-          sudo dpkg --add-architecture arm64
-          sudo mv build/sources.list /etc/apt/sources.list
-          sudo apt-get update -qqy
-          sudo apt-get install -qqy libssl-dev:arm64
-
-      - name: Patch ZeroTier for Cross-Compile
-        run: |
-          pip3 install toml
-          python3 build/patch.py
+      - name: Patch ZeroTier for GCC
+        run: python3 build/patch.py gcc
 
       - name: Build for AArch64
         run: |
-          CC=aarch64-linux-gnu-gcc
-          CXX=aarch64-linux-gnu-g++
-
+          export CC=aarch64-linux-gnu-gcc
+          export CXX=aarch64-linux-gnu-g++
           cd ZeroTierOne
-          mv make-linux.mk.aarch64 make-linux.mk
           make clean
-          make --silent -j $(nproc) ZT_SSO_SUPPORTED=0 ZT_STATIC=1 ZT_DEBUG=0 CC=$CC CXX=$CXX LDFLAGS="-s"
+          make --silent -j "$(nproc)" ZT_SSO_SUPPORTED=0 ZT_STATIC=1 ZT_DEBUG=0 CC="$CC" CXX="$CXX"
           cd ..
-
-          cp ZeroTierOne/zerotier-one magisk/zerotier
+          mkdir -p magisk/zerotier
+          cp ZeroTierOne/zerotier-one magisk/zerotier/
 
       - name: Upload AArch64
         uses: actions/upload-artifact@v4
@@ -54,16 +50,21 @@ jobs:
           path: magisk/
 
       - name: Build for AArch64 with SSO
+        timeout-minutes: 30
         run: |
-          CC=aarch64-linux-gnu-gcc
-          CXX=aarch64-linux-gnu-g++
-
+          export CC=aarch64-linux-gnu-gcc
+          export CXX=aarch64-linux-gnu-g++
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$CC"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_AR=aarch64-linux-gnu-ar
+          export CC_aarch64_unknown_linux_gnu="$CC"
+          export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+          export RANLIB_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ranlib
+          export ZT_CARGO_FLAGS="--release --target aarch64-unknown-linux-gnu"
           cd ZeroTierOne
           make clean
-          make --silent -j $(nproc) ZT_STATIC=1 ZT_DEBUG=0 CC=$CC CXX=$CXX LDFLAGS="-s"
+          make --silent -j "$(nproc)" ZT_STATIC=1 ZT_DEBUG=0 CC="$CC" CXX="$CXX"
           cd ..
-
-          cp ZeroTierOne/zerotier-one magisk/zerotier
+          cp ZeroTierOne/zerotier-one magisk/zerotier/
 
       - name: Upload AArch64 SSO
         uses: actions/upload-artifact@v4
@@ -73,16 +74,14 @@ jobs:
 
       - name: Build for Arm
         run: |
-          CC=arm-linux-gnueabihf-gcc
-          CXX=arm-linux-gnueabihf-g++
-          FLAGS="-w -fcompare-debug-second"
-
+          export CC=arm-linux-gnueabihf-gcc
+          export CXX=arm-linux-gnueabihf-g++
+          export CFLAGS="-mfloat-abi=hard -march=armv7-a -marm -mfpu=vfp"
+          export CXXFLAGS="-mfloat-abi=hard -march=armv7-a -marm -mfpu=vfp -fexceptions"
           cd ZeroTierOne
-          mv make-linux.mk.arm make-linux.mk
           make clean
-          make --silent -j $(nproc) ZT_SSO_SUPPORTED=0 ZT_STATIC=1 ZT_DEBUG=0 CC=$CC CXX=$CXX LDFLAGS="-s"
+          make --silent -j "$(nproc)" ZT_SSO_SUPPORTED=0 ZT_STATIC=1 ZT_DEBUG=0 CC="$CC" CXX="$CXX"
           cd ..
-
           cp ZeroTierOne/zerotier-one magisk/zerotier/
 
       - name: Upload Arm
