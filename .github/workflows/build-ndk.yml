@@ -9,22 +9,17 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout zerotier-magisk
         uses: actions/checkout@v4
 
-      - name: Checkout ZeroTierOne
+      - name: Checkout ZeroTierOne 1.16.2
         uses: actions/checkout@v4
         with:
           repository: zerotier/ZeroTierOne
+          ref: 1.16.2
           path: ZeroTierOne
-
-      - name: Checkout libnatpmp
-        uses: actions/checkout@v4
-        with:
-          repository: miniupnp/libnatpmp
-          path: libnatpmp
 
       - id: commit
         uses: prompt/actions-commit-hash@v3
@@ -34,32 +29,49 @@ jobs:
           wget -qO ndk.zip https://dl.google.com/android/repository/android-ndk-$ndk-linux.zip
           unzip -qq ndk.zip "android-ndk-$ndk/toolchains/*" && rm ndk.zip -f
 
-      - name: Patch ZeroTier for Cross-Compile
+      - name: Patch ZeroTier for Android
+        run: python3 build/patch.py
+
+      - name: Build bundled NAT-PMP and UPnP for Android
         run: |
-          pip3 install toml
-          python3 build/patch.py
+          NDK_BIN="$PWD/android-ndk-$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$NDK_BIN:$PATH"
+          for arch in aarch64 armv7a; do
+            if [ "$arch" = aarch64 ]; then
+              TARGET=aarch64-linux-android$api_version
+            else
+              TARGET=armv7a-linux-androideabi$api_version
+            fi
+            make -C ZeroTierOne -f make-linux.mk \
+              ext/libnatpmp/natpmp.o ext/libnatpmp/getgateway.o \
+              ext/miniupnpc/connecthostport.o ext/miniupnpc/igd_desc_parse.o \
+              ext/miniupnpc/minisoap.o ext/miniupnpc/minissdpc.o ext/miniupnpc/miniupnpc.o \
+              ext/miniupnpc/miniwget.o ext/miniupnpc/minixml.o ext/miniupnpc/portlistingparse.o \
+              ext/miniupnpc/receivedata.o ext/miniupnpc/upnpcommands.o ext/miniupnpc/upnpdev.o \
+              ext/miniupnpc/upnperrors.o ext/miniupnpc/upnpreplyparse.o \
+              ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 \
+              CC="$TARGET-clang" CXX="$TARGET-clang++" \
+              DEFS="-D__GLIBC__=0"
+            "$NDK_BIN/llvm-ar" rcs "deps/$arch/libnatpmp.a" ZeroTierOne/ext/libnatpmp/natpmp.o ZeroTierOne/ext/libnatpmp/getgateway.o
+            "$NDK_BIN/llvm-ar" rcs "deps/$arch/libminiupnpc.a" ZeroTierOne/ext/miniupnpc/*.o
+            mkdir -p "deps/$arch"
+            make -C ZeroTierOne clean
+          done
 
       - name: Build for AArch64
         run: |
-          PATH=`pwd`/android-ndk-$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
-          NDK_ROOT=`pwd`/android-ndk-$ndk/toolchains/llvm/prebuilt/linux-x86_64
-
+          NDK_ROOT="$PWD/android-ndk-$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          export PATH="$NDK_ROOT/bin:$PATH"
           CC=aarch64-linux-android$api_version-clang
           CXX=aarch64-linux-android$api_version-clang++
 
-          cd libnatpmp
-          make clean
-          make --silent CC=$CC natpmpc-shared
-          cd ..
-
           cd ZeroTierOne
-          make clean
-          make --silent -j $(nproc) ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 CC=$CC CXX=$CXX LDFLAGS="-L../libnatpmp" DEFS="-I../libnatpmp -D__GLIBC__=0"
+          make --silent -j "$(nproc)" ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 CC="$CC" CXX="$CXX" \
+            DEFS="-D__GLIBC__=0" \
+            EXTRA_DEPS="../deps/aarch64/libnatpmp.a ../deps/aarch64/libminiupnpc.a"
           cd ..
-
-          mkdir -p magisk/zerotier/lib
-          cp ZeroTierOne/zerotier-one magisk/zerotier
-          cp $NDK_ROOT/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so magisk/zerotier/lib
+          mkdir -p magisk/zerotier
+          cp ZeroTierOne/zerotier-one magisk/zerotier/
 
       - name: Upload AArch64
         uses: actions/upload-artifact@v4
@@ -69,25 +81,17 @@ jobs:
 
       - name: Build for Arm
         run: |
-          PATH=`pwd`/android-ndk-$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
-          NDK_ROOT=`pwd`/android-ndk-$ndk/toolchains/llvm/prebuilt/linux-x86_64
-
+          NDK_ROOT="$PWD/android-ndk-$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          export PATH="$NDK_ROOT/bin:$PATH"
           CC=armv7a-linux-androideabi$api_version-clang
           CXX=armv7a-linux-androideabi$api_version-clang++
 
-          cd libnatpmp
-          make clean
-          make CC=$CC natpmpc-shared
-          cd ..
-
           cd ZeroTierOne
-          mv make-linux.mk.arm.ndk make-linux.mk
-          make clean
-          make --silent -j $(nproc) ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 CC=$CC CXX=$CXX LDFLAGS="-L../libnatpmp" DEFS="-I../libnatpmp -D__GLIBC__=0"
+          make --silent -j "$(nproc)" ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 CC="$CC" CXX="$CXX" \
+            DEFS="-D__GLIBC__=0" \
+            EXTRA_DEPS="../deps/armv7a/libnatpmp.a ../deps/armv7a/libminiupnpc.a"
           cd ..
-
           cp ZeroTierOne/zerotier-one magisk/zerotier/
-          cp $NDK_ROOT/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so magisk/zerotier/lib
 
       - name: Upload Arm
         uses: actions/upload-artifact@v4

@@ -1,92 +1,63 @@
-import toml
+"""Prepare ZeroTierOne 1.16.2 for the module's Android NDK build."""
 
-# Patch ZeroTierOne/rustybits/zeroidc/Cargo.toml
+from pathlib import Path
 
-# > +ZeroTierOne/rustybits/zeroidc/Cargo.toml
-# [dependencies]
-# openssl-sys = {version = ">=0.9", features = ["vendored"]}
 
-cargo_toml_path = "ZeroTierOne/rustybits/zeroidc/Cargo.toml"
-cargo_toml = toml.load(cargo_toml_path)
-cargo_toml['dependencies']['openssl-sys'] = { 'version': ">=0.9", 'features': ["vendored"] }
-with open(cargo_toml_path, 'w') as f:
-    toml.dump(cargo_toml, f)
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError(f"expected exactly one match for: {old!r}")
+    return text.replace(old, new)
 
-# -------------------------------------------------------------------------------------------------------
 
-# Patch ZeroTierOne/rustybits/zeroidc/.cargo/config.toml
+def read(path):
+    return (Path("ZeroTierOne") / path).read_text(encoding="utf-8")
 
-# > +ZeroTierOne/rustybits/zeroidc/.cargo/config.toml
-# [target.aarch64-unknown-linux-gnu]
-# linker = "aarch64-linux-gnu-gcc"
 
-config_toml_path = "ZeroTierOne/rustybits/zeroidc/.cargo/config.toml"
-config_toml = toml.load(config_toml_path)
-config_toml['target']['aarch64-unknown-linux-gnu'] = { "linker": "aarch64-linux-gnu-gcc" }
-with open(config_toml_path, 'w') as f:
-    toml.dump(config_toml, f)
+def write(path, text):
+    with (Path("ZeroTierOne") / path).open("w", encoding="utf-8", newline="") as f:
+        f.write(text)
 
-# -------------------------------------------------------------------------------------------------------
 
-# Patch ZeroTierOne/osdep/LinuxEthernetTap.cpp
+make = read("make-linux.mk")
+# Upstream builds both Rust crates even with SSO disabled. This NDK build
+# has no Rust toolchain and does not use either crate.
+make = replace_once(make, "$(ONE_OBJS): zeroidc smeeclient\n", "")
+# The module embeds libc++ so the binary does not depend on a copied shared
+# runtime or on the platform's C++ library via LD_LIBRARY_PATH.
+make = replace_once(make, "LDLIBS?=\n", "LDLIBS?=\nLDFLAGS+=-static-libstdc++\n")
+# NDK's dumpmachine uses armv7a-..., not the armhf tag upstream recognizes.
+make = replace_once(make, "CC_MACH=$(shell $(CC) -dumpmachine | cut -d '-' -f 1)\n",
+                     'CC_MACH=$(shell $(CC) -dumpmachine | cut -d "-" -f 1)\n'
+                     'ifeq ($(shell $(CC) -dumpmachine | cut -d "-" -f 3 | cut -d "." -f 1),android)\n'
+                     'CC_MACH=armhf\nendif\n')
+# Link the per-ABI bundled libraries prepared by the workflow.
+make = replace_once(make, "$(CORE_OBJS) $(ONE_OBJS) one.o $(LDLIBS)\n",
+                     "$(CORE_OBJS) $(ONE_OBJS) one.o $(EXTRA_DEPS) $(LDLIBS)\n")
+write("make-linux.mk", make)
 
-linux_tap_path = 'ZeroTierOne/osdep/LinuxEthernetTap.cpp'
+tap = read("osdep/LinuxEthernetTap.cpp")
+# Android bionic does not expose pthread_setaffinity_np at our minimum API.
+tap = replace_once(tap, "#include <sys/utsname.h>", "#include <sys/utsname.h>\n#include <sched.h>")
+tap = replace_once(tap, "int rc = pthread_setaffinity_np(self, sizeof(cpu_set_t), &cpuset);",
+                   "int rc = sched_setaffinity(pthread_gettid_np(self), sizeof(cpu_set_t), &cpuset);")
+write("osdep/LinuxEthernetTap.cpp", tap)
 
-linux_tap_match1 = 'int rc = pthread_setaffinity_np(self, sizeof(cpu_set_t), &cpuset);'
-linux_tap_replace1 = 'int rc = sched_setaffinity(pthread_gettid_np(self), sizeof(cpu_set_t), &cpuset);'
+osutils = read("osdep/OSUtils.cpp")
+osutils = replace_once(osutils, 'return std::string("/var/lib/zerotier-one");',
+                       'return std::string("/data/adb/zerotier/home");')
+write("osdep/OSUtils.cpp", osutils)
 
-linux_tap_match2 = '#include <sys/utsname.h>'
-linux_tap_replace2 = '#include <sys/utsname.h>\n#include <sched.h>'
+portmapper = read("osdep/PortMapper.cpp")
+# Upstream uses dlopen-based NAT-PMP on Android. The module does not ship
+# libjninatpmp.so; use the bundled implementation compiled for this ABI.
+portmapper = replace_once(portmapper,
+    '#ifdef __ANDROID__\n#include "natpmp.h"\n#else\n#include "../ext/libnatpmp/natpmp.h"\n#endif',
+    '#include "../ext/libnatpmp/natpmp.h"')
+write("osdep/PortMapper.cpp", portmapper)
 
-with open(linux_tap_path, 'r') as file: 
-    data = file.read()
-    patch_NDK = data.replace(linux_tap_match1, linux_tap_replace1).replace(linux_tap_match2, linux_tap_replace2)
-
-with open(linux_tap_path, 'w') as file:
-    file.write(patch_NDK)
-
-# -------------------------------------------------------------------------------------------------------
-
-# Patch make-linux.mk
-
-make_linux_path = 'ZeroTierOne/make-linux.mk'
-with open(make_linux_path, 'r') as file: 
-    data = file.read() 
-    patch_aarch64 = data.replace(
-                        '$(ZT_CARGO_FLAGS)', '$(ZT_CARGO_FLAGS) --target aarch64-unknown-linux-gnu --quiet'
-                    ).replace(
-                        'rustybits/target/release/libzeroidc.a', 'rustybits/target/aarch64-unknown-linux-gnu/release/libzeroidc.a'
-                    )
-    patch_arm = data.replace(
-                        "$(shell $(CC) -dumpmachine | cut -d '-' -f 1)", 'armhf'
-                    ).replace(
-                        'override CFLAGS+=-mfloat-abi=hard -march=armv6zk -marm -mfpu=vfp -mno-unaligned-access -mtp=cp15 -mcpu=arm1176jzf-s',
-                        'override CFLAGS+=-mfloat-abi=hard -march=armv7-a -marm -mfpu=vfp'
-                    ).replace(
-                        'override CXXFLAGS+=-mfloat-abi=hard -march=armv6zk -marm -mfpu=vfp -fexceptions -mno-unaligned-access -mtp=cp15 -mcpu=arm1176jzf-s',
-                        'override CFLAGS+=-mfloat-abi=hard -march=armv7-a -marm -mfpu=vfp -fexceptions'
-                    )
-    patch_arm_ndk = data.replace(
-                        "$(shell $(CC) -dumpmachine | cut -d '-' -f 1)", 'armhf'
-                    ).replace(
-                        'override CFLAGS+=-mfloat-abi=hard -march=armv6zk -marm -mfpu=vfp -mno-unaligned-access -mtp=cp15 -mcpu=arm1176jzf-s',
-                        'override CFLAGS+=-march=armv7-a -marm -mfpu=vfp'
-                    ).replace(
-                        'override CXXFLAGS+=-mfloat-abi=hard -march=armv6zk -marm -mfpu=vfp -fexceptions -mno-unaligned-access -mtp=cp15 -mcpu=arm1176jzf-s',
-                        'override CFLAGS+=-march=armv7-a -marm -mfpu=vfp -fexceptions'
-                    )
-    
-with open(make_linux_path + '.aarch64', 'w') as file:
-    file.write(patch_aarch64)
-with open(make_linux_path + '.arm', 'w') as file:
-    file.write(patch_arm)
-with open(make_linux_path + '.arm.ndk', 'w') as file:
-    file.write(patch_arm_ndk)
-
-# Patch ZeroTierOne/osdep/OSUtils.cpp
-
-osutil_path = 'ZeroTierOne/osdep/OSUtils.cpp'
-with open(osutil_path, 'r') as file: 
-    data = file.read().replace('/var/lib/zerotier-one', '/data/adb/zerotier/home')
-with open(osutil_path, 'w') as file:
-    file.write(data)
+upnp = read("ext/miniupnpc/miniupnpc.h")
+# PortMapper uses UPNPDev without the struct keyword, unlike the bundled
+# headers. Define it before their declarations.
+upnp = replace_once(upnp, "#ifdef __cplusplus\nextern \"C\" {\n#endif",
+                    "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#ifndef UPNPDev\n#define UPNPDev struct UPNPDev\n#endif")
+write("ext/miniupnpc/miniupnpc.h", upnp)
