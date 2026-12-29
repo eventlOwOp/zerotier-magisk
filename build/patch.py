@@ -19,8 +19,12 @@ def write(path, text):
 
 
 make = read("make-linux.mk")
-# Upstream builds both Rust crates even with SSO disabled. This NDK build
-# has no Rust toolchain and does not use either crate.
+# Upstream builds both Rust crates even with SSO disabled. The GCC build
+# keeps SSO and uses its own Rust link step; NDK compiles without Rust.
+make = replace_once(make, "ifeq ($(ZT_SSO_SUPPORTED), 1)\nifeq ($(ZT_EMBEDDED),)\nzeroidc:",
+                     "ifeq ($(filter android,$(shell $(CC) -dumpmachine)),)\nifeq ($(ZT_SSO_SUPPORTED), 1)\nifeq ($(ZT_EMBEDDED),)\nzeroidc:")
+make = replace_once(make, "endif\n\nifeq ($(ZT_CONTROLLER), 1)\nsmeeclient:",
+                     "endif\nendif\n\nifeq ($(ZT_CONTROLLER), 1)\nsmeeclient:")
 make = replace_once(make, "$(ONE_OBJS): zeroidc smeeclient\n", "")
 # The module embeds libc++ so the binary does not depend on a copied shared
 # runtime or on the platform's C++ library via LD_LIBRARY_PATH.
@@ -30,9 +34,12 @@ make = replace_once(make, "CC_MACH=$(shell $(CC) -dumpmachine | cut -d '-' -f 1)
                      'CC_MACH=$(shell $(CC) -dumpmachine | cut -d "-" -f 1)\n'
                      'ifeq ($(shell $(CC) -dumpmachine | cut -d "-" -f 3 | cut -d "." -f 1),android)\n'
                      'CC_MACH=armhf\nendif\n')
-# Link the per-ABI bundled libraries prepared by the workflow.
+# Link the per-ABI bundled libraries prepared by the workflow. Don't add
+# them to ONE_OBJS as well, or their symbols will be defined twice.
 make = replace_once(make, "$(CORE_OBJS) $(ONE_OBJS) one.o $(LDLIBS)\n",
                      "$(CORE_OBJS) $(ONE_OBJS) one.o $(EXTRA_DEPS) $(LDLIBS)\n")
+make = replace_once(make, "\tONE_OBJS+=ext/miniupnpc/connecthostport.o ext/miniupnpc/igd_desc_parse.o ext/miniupnpc/minisoap.o ext/miniupnpc/minissdpc.o ext/miniupnpc/miniupnpc.o ext/miniupnpc/miniwget.o ext/miniupnpc/minixml.o ext/miniupnpc/portlistingparse.o ext/miniupnpc/receivedata.o ext/miniupnpc/upnpcommands.o ext/miniupnpc/upnpdev.o ext/miniupnpc/upnperrors.o ext/miniupnpc/upnpreplyparse.o\n", "")
+make = replace_once(make, "\tONE_OBJS+=ext/libnatpmp/natpmp.o ext/libnatpmp/getgateway.o\n", "")
 write("make-linux.mk", make)
 
 tap = read("osdep/LinuxEthernetTap.cpp")

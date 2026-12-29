@@ -52,9 +52,9 @@ jobs:
               ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 \
               CC="$TARGET-clang" CXX="$TARGET-clang++" \
               DEFS="-D__GLIBC__=0"
+            mkdir -p "deps/$arch"
             "$NDK_BIN/llvm-ar" rcs "deps/$arch/libnatpmp.a" ZeroTierOne/ext/libnatpmp/natpmp.o ZeroTierOne/ext/libnatpmp/getgateway.o
             "$NDK_BIN/llvm-ar" rcs "deps/$arch/libminiupnpc.a" ZeroTierOne/ext/miniupnpc/*.o
-            mkdir -p "deps/$arch"
             make -C ZeroTierOne clean
           done
 
