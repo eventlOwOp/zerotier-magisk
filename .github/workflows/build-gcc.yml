@@ -59,10 +59,12 @@ jobs:
           export CC_aarch64_unknown_linux_gnu="$CC"
           export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
           export RANLIB_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ranlib
-          export ZT_CARGO_FLAGS="--release --target aarch64-unknown-linux-gnu"
           cd ZeroTierOne
           make clean
-          make --silent -j "$(nproc)" ZT_STATIC=1 ZT_DEBUG=0 CC="$CC" CXX="$CXX"
+          # The makefile sets ZT_CARGO_FLAGS=--release, overriding an exported
+          # environment value. Pass it on the command line so cargo cross-builds.
+          make --silent -j "$(nproc)" ZT_STATIC=1 ZT_DEBUG=0 CC="$CC" CXX="$CXX" \
+            ZT_CARGO_FLAGS="--release --target aarch64-unknown-linux-gnu"
           cd ..
           cp ZeroTierOne/zerotier-one magisk/zerotier/
 
