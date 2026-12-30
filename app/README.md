@@ -7,28 +7,29 @@ interfaces and owns any privileged firewall changes.
 
 ## Requirements and build
 
-Use the shared Android toolchain described in
-`/Users/yyb/Documents/deepseek-harness/env/README.md`. Load it into the current
-shell, then build from this directory. Do not install or source Flutter.
+Install JDK 17 and Android SDK Platform 37.1 (API 37 minor 1) with Build Tools
+37.0.0. `ANDROID_HOME` or `ANDROID_SDK_ROOT` should point at the SDK. From this
+directory, build and test with the Gradle wrapper:
 
 ```sh
-. /Users/yyb/Documents/deepseek-harness/env/bin/android-env.sh
 cd app
 ./gradlew --no-daemon testDebugUnitTest assembleDebug
 ```
 
 The wrapper is pinned to Gradle 9.6.1, AGP 9.5.3 and Compose compiler 2.2.21.
-The first build may fetch dependencies.
-The Gradle cache is shared; this project has no project-specific virtualenv or
-local SDK copies. `local.properties` is optional if the environment script is
-loaded. Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
+The first build may fetch dependencies. `local.properties` can point to the SDK
+if `ANDROID_HOME` is not set. Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 `assembleRelease` creates an **unsigned** release APK. `build-app.yml` runs the
 unit tests and uploads it as a CI artifact; it does not publish a release.
 The published controller is signed outside CI with the new, separately stored
 signing key. The old Flutter app key is lost, so upgrading from the old
 controller requires uninstalling it first. Keep the new key safe for future
-upgrades; it is not stored in this repository or in GitHub Secrets.
+upgrades; it is not stored in this repository or in GitHub Secrets. To sign a
+release locally, pass `-PztReleaseKeystore=/path/key.p12`,
+`-PztReleaseStorePassword=...`, `-PztReleaseKeyAlias=...` and
+`-PztReleaseKeyPassword=...` (or their `ORG_GRADLE_PROJECT_...` environment
+variable equivalents) to `assembleRelease`. Never commit the key or passwords.
 
 ## Compatibility and data flow
 
