@@ -23,15 +23,17 @@ The Gradle cache is shared; this project has no project-specific virtualenv or
 local SDK copies. `local.properties` is optional if the environment script is
 loaded. Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
-`assembleRelease` creates an **unsigned** release APK. It is not a replacement
-for the published signed controller: retain the original signing key for
-upgrades. `build-app.yml` runs the unit tests and uploads the unsigned release
-as an artifact; it does not publish a release.
+`assembleRelease` creates an **unsigned** release APK. `build-app.yml` runs the
+unit tests and uploads it as a CI artifact; it does not publish a release.
+The published controller is signed outside CI with the new, separately stored
+signing key. The old Flutter app key is lost, so upgrading from the old
+controller requires uninstalling it first. Keep the new key safe for future
+upgrades; it is not stored in this repository or in GitHub Secrets.
 
 ## Compatibility and data flow
 
 The package is still `com.eventlowop.zerotier_magisk_app`. The module copies its
-token and creates its FIFO at the app's private `app_flutter/run` directory
+token and creates its command file at the app's private `app_flutter/run` directory
 (see `magisk/lib.sh`), not on shared external storage. The controller reads
 `run/authtoken` and sends `X-ZT1-Auth` to `http://127.0.0.1:9993`. Redirects,
 proxies and non-loopback hosts are not used. The token is not stored elsewhere
@@ -40,8 +42,9 @@ boundary; other apps with access to the module's own token can already control
 it directly.
 
 Joining uses `PUT /network/<16-hex-id>`, leaving uses `DELETE /network/<id>`.
-Start/stop/restart are sent to the module FIFO; they are requests, not proof the
-daemon changed state. The UI refreshes from the API after a request. A local
+Start/stop/restart are sent through the module command file; they are requests,
+not proof the daemon changed state. On current Android images this is a regular
+file written under an exclusive lock, not a blocking FIFO. The UI refreshes from the API after a request. A local
 API failure does not imply that the daemon stopped. The controller never asks
 for root.
 
@@ -59,7 +62,7 @@ for root.
   text. The visual system takes neutral hierarchy, restrained status colors
   and compact, readable cards from the CardPick design, without copying its
   camera-specific code or dependencies.
-- API parsing tolerates missing fields, stale or inconsistent values. FIFO
+- API parsing tolerates missing fields, stale or inconsistent values. Command
   checks avoid blocking on a removed or replaced file. The release build uses
   R8 without a debug signing fallback.
 
@@ -96,8 +99,9 @@ were replaced by this explicit opt-in protocol.
 
 ## Deliberately not added
 
-- Editing routes, firewall rules or local config files; changing module-wide
-  behavior requires a separate explicit control protocol and a rollback plan.
+- General-purpose route editing, arbitrary firewall rules or local config file
+  editing. Only the explicit, scoped LAN control above is allowed to change
+  module-owned rules.
 - A remote management API or cloud service. The controller remains local.
-- A published APK. CI artifacts are unsigned and device behavior still needs
-  real-module testing.
+- In-app self-update or an automatic enable-on-boot choice. CI artifacts are
+  unsigned; a published APK needs separate signing and device testing.

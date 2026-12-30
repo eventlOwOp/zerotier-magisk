@@ -7,7 +7,7 @@
 [[中文](https://github.com/eventlOwOp/zerotier-magisk/blob/master/README_ZH.md) | English]
 
 </div>
-  
+
 **Run zerotier in the background after booting!**
 
 **No conflicts with other Android VPN service!**
@@ -50,19 +50,24 @@ Turning it off removes only the owned `ZTLAN_NAT` and `ZTLAN_FWD` chains and the
 
 ### Controller App
 
-Does not need root privilege
+Does not need root privilege. The controller is a native Kotlin + Jetpack Compose app.
 
-| Feature            | Supported? |
-| :----------------- | :--------- |
-| status             | ✅         |
-| start/stop         | ✅         |
-| join/leave network | ✅         |
-| join/leave planet  | ❎         |
+| Feature | Supported? |
+| :--- | :--- |
+| status, node address and version | ✅ |
+| start / stop / restart | ✅ |
+| join / leave network, assigned addresses and authorization state | ✅ |
+| peer details, latency, relay and preferred path | ✅ |
+| search, light / dark / system theme, English / 中文 | ✅ |
+| join / leave planet | ❎ |
+| experimental LAN to LAN (IPv4, manually opt-in) | ✅ |
 
-<div>
-<img alt="ZeroTier for Magisk Icon" src="https://github.com/eventlOwOp/zerotier-magisk/blob/master/images/app_home.jpg" width="192" />
-<img alt="ZeroTier for Magisk Icon" src="https://github.com/eventlOwOp/zerotier-magisk/blob/master/images/app_network.jpg" width="192" />
-</div>
+[![Native controller: four main screens](images/app-overview-en.png)](images/app-overview-en.png)
+
+[LAN to LAN states](images/app-lan-en.png) · [original-size screenshots](images/)
+Screenshots are from an Android 15 emulator with a mock local API and virtual interfaces, not a live ZeroTier network.
+
+> Updating from the old controller? The previous signing key is lost. The new release uses a new key, so Android requires uninstalling the old app before installing the new one. This removes the old app's local preferences; it does not remove your ZeroTier networks or module configuration.
 
 ### Command line tools
 
@@ -98,13 +103,13 @@ Use `zerotier-cli / zerotier-idtool` for ZeroTierOne command line operations.
 
 all the scripts and binaries are placed in `/data/adb/zerotier/`, and all copied to `/system/bin` (in PATH) to be executed directly (except `zerotier-one`)
 
-`zerotier.sh` uses named pipe to communicate with `service.sh`, preventing ZeroTier to start as a subprocess of Shell.
+`zerotier.sh` uses a command pipe to communicate with `service.sh`, preventing ZeroTier to start as a subprocess of Shell.
 
 log files are placed in `run`, `daemon.log` for `service.sh` and `zerotier.log` for ZeroTierOne.
 
 ## Build binaries yourself
 
-refer to `.github/workflow/build-{gcc|ndk}.yml` for detailed information.
+refer to `.github/workflows/build-modules.yml` (module) and `.github/workflows/build-app.yml` (app).
 
 ## Notes
 
@@ -116,4 +121,16 @@ So in the NDK bulid version, it is replaced by the combination of `pthread_getti
 
 ## Using your phone as router, want LAN to LAN mapping?
 
-See [ThermalEng/zerotier-magisk](https://github.com/ThermalEng/zerotier-magisk/). Inform me by creating issue. Future function and UI integration if many module users want it.
+The experimental **LAN link** tab now has an explicit opt-in flow inspired by
+[ThermalEng's original PR #17](https://github.com/eventlOwOp/zerotier-magisk/pull/17). Thank you for the contribution and the original Samsung hotspot testing! The original patch was not merged directly: the new implementation validates the chosen interfaces, uses owned firewall chains and reports failure/waiting states. See [Experimental LAN to LAN](#experimental-lan-to-lan-default-off) above.
+
+## Source channels and builds
+
+One **Actions → build modules → Run workflow** run can build `both` channels, or just `stable` / `nightly`:
+
+- **stable** uses the GitHub **latest published, non-prerelease** ZeroTierOne release: the resolver reads its tag and commit, then downloads that commit's source archive. It never checks out the default development branch. Artifacts use names such as `zerotier-magisk-v1.16.2-aarch64-ndk.zip`.
+- **nightly** tracks ZeroTierOne's GitHub default branch (`dev` at the time of writing). Its artifacts and module version include the short upstream commit, e.g. `zerotier-magisk-nightly-899352e-aarch64-ndk.zip` / `v1.16.2-nightly.899352e`. This is a manually triggered snapshot, not a schedule.
+
+Each channel builds AArch64 / ARM NDK, AArch64 / ARM GCC and AArch64 GCC SSO modules. The bundle artifact includes `source.txt` in every zip (channel, upstream commit, source link and module commit) and `SHA256SUMS.txt` for the set. An upstream source change or failed module patch fails that job; do not assume a workflow named “build” means every future nightly is compatible.
+
+The controller app is still built separately by **build app**. Neither workflow creates a Release or tag automatically. The stable workflow builds the latest upstream release at run time; to rebuild a specific older release, check out this repository at the commit that pinned it or dispatch from a branch with that resolver pinned. Source archives, not the latest `dev` source, are used for stable.
