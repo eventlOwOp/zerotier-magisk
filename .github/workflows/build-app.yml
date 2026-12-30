@@ -5,33 +5,34 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout zerotier-magisk
         uses: actions/checkout@v4
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      
-      - name: Set up JDK
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'jetbrains'
-          java-version: '21' 
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
 
-      - name: build target apk
+      - name: Install API 37.1 and build tools
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
-          cd app
-          flutter pub get
-          flutter build apk
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" "platforms;android-37.1" "build-tools;37.0.0"
 
-      - id: commit
-        uses: prompt/actions-commit-hash@v3
+      - name: Test and build native release APK
+        working-directory: app
+        run: ./gradlew --no-daemon --console=plain testDebugUnitTest assembleRelease
 
-      - name: Upload App release
+      - name: Upload unsigned native release APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-${{ steps.commit.outputs.short }}
-          path: app/build/app/outputs/flutter-apk/app-release.apk
+          name: app-native-unsigned-${{ github.run_id }}
+          path: app/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error

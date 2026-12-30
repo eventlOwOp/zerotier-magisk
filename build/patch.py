@@ -1,4 +1,9 @@
-"""Prepare ZeroTierOne 1.16.2 for the module's GCC or Android NDK build."""
+"""Adapt the upstream ZeroTierOne source archive to the module's cross builds.
+
+Stable and nightly source archives use different Rust layouts. Every optional
+patch checks for an anchor first; a failed required patch must stop the build
+instead of silently producing a binary without the module's Android changes.
+"""
 
 from pathlib import Path
 
@@ -7,6 +12,13 @@ def replace_once(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f"expected exactly one match for: {old!r}")
     return text.replace(old, new)
+
+
+def replace_if_present(text, old, new):
+    count = text.count(old)
+    if count > 1:
+        raise ValueError(f"ambiguous patch anchor ({count} matches): {old!r}")
+    return text.replace(old, new) if count == 1 else text
 
 
 def read(path):
@@ -21,45 +33,58 @@ def write(path, text):
 def configure(target):
     make = read("make-linux.mk")
     if target == "ndk":
-        # The NDK build does not use Rust. Keep the target recipes for GCC, but
-        # do not run them or attach them as prerequisites for Android.
-        make = replace_once(make, "ifeq ($(ZT_SSO_SUPPORTED), 1)\nifeq ($(ZT_EMBEDDED),)\nzeroidc:",
-                            "ifeq ($(filter android,$(shell $(CC) -dumpmachine)),)\nifeq ($(ZT_SSO_SUPPORTED), 1)\nifeq ($(ZT_EMBEDDED),)\nzeroidc:")
-        make = replace_once(make, "endif\n\nifeq ($(ZT_CONTROLLER), 1)\nsmeeclient:",
-                            "endif\nendif\n\nifeq ($(ZT_CONTROLLER), 1)\nsmeeclient:")
-        make = replace_once(make, "$(ONE_OBJS): zeroidc smeeclient\n", "")
+        # NDK builds pass ZT_SSO_SUPPORTED=0 and do not have a Rust toolchain.
+        # Stable uses zeroidc+smeeclient; newer nightly uses a rustybits crate.
+        for prerequisite in ("$(ONE_OBJS): zeroidc smeeclient\n",
+                              "$(ONE_OBJS): zeroidc rustybits\n"):
+            make = replace_if_present(make, prerequisite, "")
     # The module embeds libc++ so the NDK binary does not depend on a copied
     # shared runtime or on the platform's C++ library via LD_LIBRARY_PATH.
-    make = replace_once(make, "LDLIBS?=\n", "LDLIBS?=\nLDFLAGS+=-static-libstdc++\n")
+    if "LDFLAGS+=-static-libstdc++" not in make:
+        make = replace_once(make, "LDLIBS?=\n", "LDLIBS?=\nLDFLAGS+=-static-libstdc++\n")
     # Android clang may report armv7a or armv7a-linux-androideabi28.
     # GCC's arm-linux-gnueabihf reports arm; both need upstream's ARMv7 branch.
-    make = replace_once(make, "CC_MACH=$(shell $(CC) -dumpmachine | cut -d '-' -f 1)\n",
-                        'CC_MACH=$(shell $(CC) -dumpmachine | cut -d "-" -f 1)\n'
-                        'ifeq ($(CC_MACH),arm)\nCC_MACH=armhf\nendif\n'
-                        'ifeq ($(CC_MACH),armv7a)\n'
-                        'CC_MACH=armhf\nendif\n')
+    normalized_arch = (
+        'CC_MACH=$(shell $(CC) -dumpmachine | cut -d "-" -f 1)\n'
+        'ifeq ($(CC_MACH),arm)\nCC_MACH=armhf\nendif\n'
+        'ifeq ($(CC_MACH),armv7a)\nCC_MACH=armhf\nendif\n'
+    )
+    if normalized_arch not in make:
+        make = replace_once(make, "CC_MACH=$(shell $(CC) -dumpmachine | cut -d '-' -f 1)\n",
+                            normalized_arch)
     # The NDK cross-compiler rejects upstream's GCC-only -mfpu and -marm.
-    make = replace_once(make, "override CFLAGS+=-mfloat-abi=hard -march=armv6zk -marm -mfpu=vfp -mno-unaligned-access -mtp=cp15 -mcpu=arm1176jzf-s",
-                        "override CFLAGS+=-march=armv7-a")
-    make = replace_once(make, "override CXXFLAGS+=-mfloat-abi=hard -march=armv6zk -marm -mfpu=vfp -fexceptions -mno-unaligned-access -mtp=cp15 -mcpu=arm1176jzf-s",
-                        "override CXXFLAGS+=-march=armv7-a -fexceptions")
+    make = replace_if_present(
+        make,
+        "override CFLAGS+=-mfloat-abi=hard -march=armv6zk -marm -mfpu=vfp -mno-unaligned-access -mtp=cp15 -mcpu=arm1176jzf-s",
+        "override CFLAGS+=-march=armv7-a")
+    make = replace_if_present(
+        make,
+        "override CXXFLAGS+=-mfloat-abi=hard -march=armv6zk -marm -mfpu=vfp -fexceptions -mno-unaligned-access -mtp=cp15 -mcpu=arm1176jzf-s",
+        "override CXXFLAGS+=-march=armv7-a -fexceptions")
     # Link the per-ABI bundled libraries prepared by the workflow. Don't add
     # them to ONE_OBJS as well, or their symbols will be defined twice.
-    make = replace_once(make, "$(CORE_OBJS) $(ONE_OBJS) one.o $(LDLIBS)\n",
-                        "$(CORE_OBJS) $(ONE_OBJS) one.o $(EXTRA_DEPS) $(LDLIBS)\n")
+    linked_with_extra = "$(CORE_OBJS) $(ONE_OBJS) one.o $(EXTRA_DEPS) $(LDLIBS)\n"
+    if linked_with_extra not in make:
+        make = replace_once(make, "$(CORE_OBJS) $(ONE_OBJS) one.o $(LDLIBS)\n",
+                            linked_with_extra)
     if target == "ndk":
-        make = replace_once(make, "\tONE_OBJS+=ext/miniupnpc/connecthostport.o ext/miniupnpc/igd_desc_parse.o ext/miniupnpc/minisoap.o ext/miniupnpc/minissdpc.o ext/miniupnpc/miniupnpc.o ext/miniupnpc/miniwget.o ext/miniupnpc/minixml.o ext/miniupnpc/portlistingparse.o ext/miniupnpc/receivedata.o ext/miniupnpc/upnpcommands.o ext/miniupnpc/upnpdev.o ext/miniupnpc/upnperrors.o ext/miniupnpc/upnpreplyparse.o\n", "")
-        make = replace_once(make, "\tONE_OBJS+=ext/libnatpmp/natpmp.o ext/libnatpmp/getgateway.o\n", "")
+        make = replace_if_present(
+            make,
+            "\tONE_OBJS+=ext/miniupnpc/connecthostport.o ext/miniupnpc/igd_desc_parse.o ext/miniupnpc/minisoap.o ext/miniupnpc/minissdpc.o ext/miniupnpc/miniupnpc.o ext/miniupnpc/miniwget.o ext/miniupnpc/minixml.o ext/miniupnpc/portlistingparse.o ext/miniupnpc/receivedata.o ext/miniupnpc/upnpcommands.o ext/miniupnpc/upnpdev.o ext/miniupnpc/upnperrors.o ext/miniupnpc/upnpreplyparse.o\n", "")
+        make = replace_if_present(
+            make, "\tONE_OBJS+=ext/libnatpmp/natpmp.o ext/libnatpmp/getgateway.o\n", "")
     else:
         # GCC cross-links against the host toolchain. Build target OpenSSL
         # through openssl-sys so no target-side libssl-dev is required.
-        manifest = read("rustybits/zeroidc/Cargo.toml")
+        modern_rust = Path("ZeroTierOne/rustybits/src/lib.rs").is_file()
+        manifest_path = "rustybits/Cargo.toml" if modern_rust else "rustybits/zeroidc/Cargo.toml"
+        library = "librustybits.a" if modern_rust else "libzeroidc.a"
+        manifest = read(manifest_path)
         manifest = replace_once(manifest, 'thiserror = "1"\n',
                                 'thiserror = "1"\nopenssl-sys = { version = "=0.9.116", features = ["vendored"] }\n')
-        write("rustybits/zeroidc/Cargo.toml", manifest)
-        make = read("make-linux.mk")
-        make = replace_once(make, "LDLIBS+=rustybits/target/release/libzeroidc.a -ldl -lssl -lcrypto\n",
-                            "LDLIBS+=rustybits/target/aarch64-unknown-linux-gnu/release/libzeroidc.a -ldl\n")
+        write(manifest_path, manifest)
+        make = replace_once(make, f"LDLIBS+=rustybits/target/release/{library} -ldl -lssl -lcrypto\n",
+                            f"LDLIBS+=rustybits/target/aarch64-unknown-linux-gnu/release/{library} -ldl\n")
     write("make-linux.mk", make)
 
     if target == "ndk":
