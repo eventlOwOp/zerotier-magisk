@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -55,6 +56,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -105,6 +108,9 @@ import com.eventlowop.zerotier_magisk_app.data.ControllerStatus
 import com.eventlowop.zerotier_magisk_app.data.NetworkInfo
 import com.eventlowop.zerotier_magisk_app.data.PeerInfo
 import com.eventlowop.zerotier_magisk_app.data.formatActivity
+import com.eventlowop.zerotier_magisk_app.data.HotspotCandidate
+import com.eventlowop.zerotier_magisk_app.data.LanResult
+import com.eventlowop.zerotier_magisk_app.data.LanStatus
 import java.util.Locale
 import java.time.Instant
 
@@ -112,6 +118,7 @@ private enum class Tab(val title: Int, val icon: ImageVector) {
     Status(R.string.status_tab, Icons.Default.Shield),
     Networks(R.string.networks_tab, Icons.Default.Lan),
     Peers(R.string.peers_tab, Icons.Default.Devices),
+    Lan(R.string.lan_tab, Icons.Default.Science),
     Settings(R.string.settings_tab, Icons.Default.Settings),
 }
 
@@ -171,6 +178,7 @@ fun ControllerScreen(model: ControllerViewModel) {
                     Tab.Status -> StatusPanel(state, model, context)
                     Tab.Networks -> NetworksPanel(state, model, context)
                     Tab.Peers -> PeersPanel(state, model)
+                    Tab.Lan -> LanPanel(state, model)
                     Tab.Settings -> SettingsPanel(state, model)
                 }
             }
@@ -449,6 +457,177 @@ private fun PeerRow(peer: PeerInfo) {
             peer.preferredPath?.let { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             formatActivity(peer.lastReceive, now)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
+    }
+}
+
+@Composable
+private fun LanPanel(state: ControllerUiState, model: ControllerViewModel) {
+    val status = (state.lan as? LanResult.Available)?.status
+    var target by rememberSaveable { mutableStateOf("") }
+    var hotspot by rememberSaveable { mutableStateOf("") }
+    var targetExpanded by remember { mutableStateOf(false) }
+    var hotspotExpanded by remember { mutableStateOf(false) }
+    var pendingChange by remember { mutableStateOf<Boolean?>(null) }
+    val busy = state.lanPending || state.commandPending || state.refreshing || state.service != ServiceState.Ready
+    val targets = status?.targetCandidates.orEmpty()
+    val hotspots = status?.candidates.orEmpty()
+    val active = status?.effective == true || status?.waiting == true
+    val validTarget = target.takeIf { it in targets }.orEmpty()
+    val validHotspot = hotspot.takeIf { name -> hotspots.any { it.interfaceName == name } }.orEmpty()
+    LaunchedEffect(targets, hotspots, status?.target, status?.hotspot) {
+        // Preserve the selected route while active/waiting. Don't silently
+        // substitute another interface during a transient link loss.
+        if (!active && target !in targets) target = targets.firstOrNull().orEmpty()
+        if (!active && hotspots.none { it.interfaceName == hotspot }) {
+            hotspot = status?.hotspot?.takeIf { name -> hotspots.any { it.interfaceName == name } }
+                ?: hotspots.firstOrNull()?.interfaceName.orEmpty()
+        }
+    }
+    pendingChange?.let { turningOn ->
+        val targetName = if (turningOn) validTarget else status?.target.orEmpty()
+        val hotspotName = if (turningOn) validHotspot else status?.hotspot.orEmpty()
+        AlertDialog(
+            onDismissRequest = { pendingChange = null },
+            title = { Text(stringResource(if (turningOn) R.string.lan_review_title else R.string.lan_disable_title)) },
+            text = { Text(stringResource(if (turningOn) R.string.lan_review_text else R.string.lan_disable_text, targetName, hotspotName)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingChange = null
+                    model.setLan(turningOn, targetName, hotspotName)
+                }, enabled = !busy) { Text(stringResource(if (turningOn) R.string.lan_enable else R.string.lan_disable)) }
+            },
+            dismissButton = { TextButton(onClick = { pendingChange = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    PanelList {
+        PageHeading(stringResource(R.string.lan_title), stringResource(R.string.lan_subtitle))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primaryContainer) {
+                Text(stringResource(R.string.lan_experimental), Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Text(stringResource(R.string.lan_default_off), Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (status == null) {
+            DetailCard(stringResource(R.string.lan_unavailable)) {
+                Text(stringResource(R.string.lan_unavailable_hint), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.lan_cleanup_note), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LanStateCard(status)
+            DetailCard(stringResource(R.string.lan_route)) {
+                LanInterfaceMenu(
+                    label = stringResource(R.string.lan_target_label), value = if (active) status.target else validTarget,
+                    options = targets, empty = stringResource(R.string.lan_target_empty),
+                    expanded = targetExpanded, onExpanded = { targetExpanded = it }, enabled = !busy && !active,
+                    onSelect = { target = it },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                LanInterfaceMenu(
+                    label = stringResource(R.string.lan_hotspot_label), value = if (active) status.hotspot else validHotspot,
+                    options = hotspots.map { it.interfaceName }, empty = stringResource(R.string.lan_hotspot_empty),
+                    expanded = hotspotExpanded, onExpanded = { hotspotExpanded = it }, enabled = !busy && !active,
+                    onSelect = { hotspot = it },
+                )
+                if (validHotspot.isNotEmpty()) {
+                    hotspots.firstOrNull { it.interfaceName == validHotspot }?.let {
+                        Text(stringResource(R.string.lan_route_preview, it.interfaceName, it.address, validTarget.ifEmpty { "ZeroTier" }),
+                            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text(stringResource(R.string.lan_source_hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (status.waiting || status.effective || (status.error && status.requested)) {
+                Button(onClick = { pendingChange = false }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) {
+                    Icon(Icons.Default.Stop, null, Modifier.size(18.dp)); Spacer(Modifier.width(7.dp))
+                    Text(stringResource(R.string.lan_disable))
+                }
+            } else {
+                Button(onClick = { pendingChange = true }, enabled = !busy && validTarget.isNotEmpty() &&
+                    validHotspot.isNotEmpty() && validTarget != validHotspot, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Science, null, Modifier.size(18.dp)); Spacer(Modifier.width(7.dp))
+                    Text(stringResource(R.string.lan_enable))
+                }
+            }
+            Text(stringResource(R.string.lan_cleanup_note), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun LanStateCard(status: LanStatus) {
+    val color = when (status.state) {
+        "enabled" -> MaterialTheme.colorScheme.tertiary
+        "waiting", "error" -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = when (status.state) {
+        "enabled" -> R.string.lan_enabled
+        "waiting" -> R.string.lan_waiting
+        "error" -> R.string.lan_error
+        else -> R.string.lan_off
+    }
+    val detail = when (status.reason) {
+        "target_unavailable" -> R.string.lan_reason_target_unavailable
+        "hotspot_unavailable" -> R.string.lan_reason_hotspot_unavailable
+        "hotspot_no_ipv4" -> R.string.lan_reason_hotspot_no_ipv4
+        "forwarding_off" -> R.string.lan_reason_forwarding_off
+        "cleanup_failed" -> R.string.lan_reason_cleanup_failed
+        "rule_apply_failed" -> R.string.lan_reason_rule_apply_failed
+        "invalid_config" -> R.string.lan_reason_invalid_config
+        "invalid_target" -> R.string.lan_reason_invalid_target
+        "invalid_hotspot" -> R.string.lan_reason_invalid_hotspot
+        else -> null
+    }
+    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = 0.14f)) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(50), color = color, modifier = Modifier.size(7.dp)) {}
+                        Spacer(Modifier.width(7.dp))
+                        Text(stringResource(label), color = color, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            detail?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (status.effective || status.waiting) {
+                Text(if (status.waiting) "${status.hotspot} ↔ ${status.target}"
+                    else "${status.hotspot} (${status.cidr}) ↔ ${status.target}", fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanInterfaceMenu(label: String, value: String, options: List<String>, empty: String,
+                             expanded: Boolean, onExpanded: (Boolean) -> Unit, enabled: Boolean, onSelect: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box {
+            OutlinedButton(onClick = { onExpanded(!expanded) }, enabled = enabled && options.size > 1, modifier = Modifier.fillMaxWidth()) {
+                Text(value.ifEmpty { stringResource(R.string.lan_off) }, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(19.dp))
+            }
+            DropdownMenu(expanded = expanded && options.size > 1, onDismissRequest = { onExpanded(false) }) {
+                options.forEach { item ->
+                    DropdownMenuItem(text = { Text(item, fontFamily = FontFamily.Monospace) }, onClick = {
+                        onSelect(item); onExpanded(false)
+                    })
+                }
+            }
+        }
+        if (options.isEmpty()) Text(empty, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

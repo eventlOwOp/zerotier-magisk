@@ -1,8 +1,9 @@
 # Android controller (Kotlin + Compose)
 
 This is a native Android controller for the ZeroTier Magisk module. The previous
-Flutter controller was removed. It requires no root permission and makes no
-changes to the module's shell scripts or ZeroTier configuration files.
+Flutter controller was removed. It requires no root permission. Its optional
+experimental LAN controls send a request to the module, which validates the
+interfaces and owns any privileged firewall changes.
 
 ## Requirements and build
 
@@ -62,12 +63,41 @@ for root.
   checks avoid blocking on a removed or replaced file. The release build uses
   R8 without a debug signing fallback.
 
+## Experimental LAN to LAN (default off)
+
+The **LAN link** tab selects one existing `zt*` interface and one existing
+hotspot IPv4 interface. It asks for explicit confirmation, then sends
+`lan-on <request> <zt-iface> <hotspot-iface>` to the module. `lan-off` and
+`lan-teardown` are separate authenticated requests. The app has no root
+permission; the module checks interface names/existence, configured CIDR,
+IPv4 forwarding, and the actual rules before reporting **Active**.
+
+The module owns only `ZTLAN_NAT` in the `nat` table and `ZTLAN_FWD` in the
+`filter` table, plus their jumps from `POSTROUTING`/`FORWARD`. It does not
+change forwarding sysctl or VPN routing policy. IPv4 forwarding must already be
+enabled. Only IPv4 is supported. It does not identify devices by SSID or vendor
+interface name; choose the hotspot interface from detected candidates.
+
+The off choice persists in the module and the opt-in choice is restored on
+boot. A link that temporarily disappears removes the forwarding/NAT rules and
+rechecks until both interfaces return; the app shows **Waiting**. A failed
+cleanup is reported as an error instead of claiming the feature is off.
+Teardown removes the named chains and jumps (and stops the monitor) without
+flushing unrelated firewall tables. Module uninstall attempts teardown first
+and keeps its recovery scripts if it cannot confirm cleanup. Updating the
+module disables the experiment; re-enable it explicitly after updating.
+
+This has been tested with real netfilter rules and dummy `zt*`/hotspot
+interfaces in an isolated Android 15 emulator, **not** on a real hotspot or
+modem. Routers, ROM tethering hooks, IPv6, the interface after sleep and actual
+client-to-subnet connectivity need device testing. This is not the original
+PR #17 patch; its unbounded monitor, unsafe lifecycle and vendor-name guessing
+were replaced by this explicit opt-in protocol.
+
 ## Deliberately not added
 
 - Editing routes, firewall rules or local config files; changing module-wide
   behavior requires a separate explicit control protocol and a rollback plan.
-- LAN-to-LAN forwarding or PR #17; it is optional, privileged, device-dependent
-  and still needs an idempotent firewall lifecycle.
 - A remote management API or cloud service. The controller remains local.
 - A published APK. CI artifacts are unsigned and device behavior still needs
   real-module testing.

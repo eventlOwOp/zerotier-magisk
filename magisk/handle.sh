@@ -23,8 +23,8 @@ _stop() {
   kill -9 $pid
   
   # delete from ip rules
-  ip rule del from all lookup main pref 1
-  ip -6 rule del from all lookup main pref 1
+  ip rule del from all lookup main priority 1
+  ip -6 rule del from all lookup main priority 1
   
   if [[ $? -ne 0 ]]; then
     log "kill zerotier-one failed"
@@ -74,6 +74,21 @@ if [[ $# == 2 && "$1" == "w" ]]; then
     "stop") _stop;;
     "restart") _restart;;
     "status") _status;;
+    "lan-on "*|"lan-off "*|"lan-teardown")
+      # Split only on spaces and disable pathname expansion; never eval a
+      # command received from the controller. The LAN engine validates again.
+      old_ifs=$IFS
+      IFS=' '
+      set -f
+      set -- $cmd
+      IFS=$old_ifs
+      set +f
+      case "$1" in
+        lan-on) [ "$#" = 4 ] && "$MODDIR/lan.sh" on "$2" "$3" "$4" ;;
+        lan-off) [ "$#" = 2 ] && "$MODDIR/lan.sh" off "$2" ;;
+        lan-teardown) [ "$#" = 1 ] && "$MODDIR/lan.sh" teardown ;;
+        *) log "invalid LAN command" ;;
+      esac ;;
     *) log "unknown command $cmd";;
   esac
 

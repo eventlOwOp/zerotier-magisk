@@ -9,7 +9,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.nio.channels.FileChannel
 import android.system.Os
 import android.system.OsConstants
 
@@ -89,17 +88,24 @@ class ZtApi(private val home: File) {
         val pipe = File(home, "run/pipe")
         return@withContext try {
             val attrs = java.nio.file.Files.readAttributes(pipe.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java)
-            if (!attrs.isOther || pipe.canonicalFile.parentFile != File(home.canonicalPath, "run")) return@withContext false
-            // Opening a FIFO for writing blocks while no service reader exists.
-            // O_NONBLOCK makes that case fail immediately, without cancelling a
-            // blocking write and leaving an ambiguous partial command in the pipe.
-            FileOutputStream(Os.open(pipe.path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)).use { output ->
+            val run = File(home.canonicalPath, "run")
+            if (pipe.canonicalFile.parentFile != run) return@withContext false
+            // magisk/service.sh uses `touch`: the real module command channel
+            // is an app-private regular file. FIFO is kept for compatibility.
+            if (!attrs.isRegularFile && !attrs.isOther) return@withContext false
+            val fd = if (attrs.isRegularFile) {
+                Os.open(pipe.path, OsConstants.O_WRONLY or OsConstants.O_TRUNC or OsConstants.O_CLOEXEC, 0)
+            } else {
+                // FIFO write blocks without a reader. O_NONBLOCK fails fast
+                // instead of leaving an ambiguous, half-delivered command.
+                Os.open(pipe.path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
+            }
+            FileOutputStream(fd).use { output ->
                 val bytes = (command + "\n").toByteArray(Charsets.US_ASCII)
                 val channel = output.channel
                 var offset = 0
                 while (offset < bytes.size) {
-                    // A small command fits in a single FIFO write. Keep the write
-                    // nonblocking: never wait indefinitely for a service reader.
+                    // Small commands fit in one write to either channel type.
                     val count = channel.write(java.nio.ByteBuffer.wrap(bytes, offset, bytes.size - offset))
                     if (count <= 0) return@withContext false
                     offset += count

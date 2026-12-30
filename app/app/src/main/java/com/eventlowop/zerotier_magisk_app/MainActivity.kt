@@ -10,7 +10,7 @@ import com.eventlowop.zerotier_magisk_app.ui.ControllerViewModel
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<ControllerViewModel> {
-        ControllerViewModel.Factory(application, (application as ControllerApplication).api)
+        ControllerViewModel.Factory(application, (application as ControllerApplication).api, (application as ControllerApplication).lan)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

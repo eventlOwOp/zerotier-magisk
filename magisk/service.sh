@@ -26,14 +26,29 @@ wait_until_login() {
 #             clean before start
 # ----------------------------------------------
 
-rm -rf   $ZTROOT/run
 mkdir -p $ZTROOT/run
+for name in lan-status lan-request lan-candidates; do
+  if [ -f "$ZTROOT/run/$name" ]; then
+    cp "$ZTROOT/run/$name" "$ZTROOT/.$name.preserve"
+  fi
+done
+rm -rf "$ZTROOT/run"
+mkdir -p "$ZTROOT/run"
+for name in lan-status lan-request lan-candidates; do
+  if [ -f "$ZTROOT/.$name.preserve" ]; then
+    mv "$ZTROOT/.$name.preserve" "$ZTROOT/run/$name"
+  fi
+done
 
 # ----------------------------------------------
 #             start zerotier
 # ----------------------------------------------
 
 __start
+
+# Experimental LAN-to-LAN is off by default. If the user explicitly enabled
+# it, restore that choice and wait for its interfaces after boot.
+"$ZTROOT/lan.sh" init
 
 # ----------------------------------------------
 #             CLI before login

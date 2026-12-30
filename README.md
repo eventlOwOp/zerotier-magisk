@@ -40,6 +40,14 @@ AArch64 suppots ARMv8-A and above; Arm version supports ARMv7-A (compiling with 
 
 Replace `/data/adb/zerotier/home/planet` with your own `planet` file.
 
+### Experimental LAN to LAN (default off)
+
+Install a module with `lan.sh` and the native controller. In the app's **LAN link** tab, choose an existing `zt*` interface and a hotspot interface with an IPv4 address, then explicitly confirm. The feature is off by default and does not guess a hotspot interface from a vendor prefix.
+
+Only IPv4 NAT and forwarding between the chosen interfaces are added. IPv4 forwarding must already be enabled; global sysctl, VPN policy routing and unrelated firewall rules are not changed. Actual routed client traffic, IPv6, vendor tethering hooks and sleep behavior have not been tested on a physical device. A failed or unknown state must not be treated as off.
+
+Turning it off removes only the owned `ZTLAN_NAT` and `ZTLAN_FWD` chains and their jumps and stops the monitor. If an interface disappears, forwarding rules are removed and the configured choice is retried when it returns. The enabled choice is restored on reboot. A module update disables the experiment, requiring another explicit enable. Uninstall tries to clean up first and preserves the recovery scripts if cleanup cannot be confirmed.
+
 ### Controller App
 
 Does not need root privilege

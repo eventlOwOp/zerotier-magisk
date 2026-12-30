@@ -15,6 +15,9 @@ import com.eventlowop.zerotier_magisk_app.data.NetworkId
 import com.eventlowop.zerotier_magisk_app.data.NetworkInfo
 import com.eventlowop.zerotier_magisk_app.data.PeerInfo
 import com.eventlowop.zerotier_magisk_app.data.ZtApi
+import com.eventlowop.zerotier_magisk_app.data.LanResult
+import com.eventlowop.zerotier_magisk_app.data.LanStatus
+import com.eventlowop.zerotier_magisk_app.data.LanStore
 import com.eventlowop.zerotier_magisk_app.data.controllerPath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -43,11 +46,13 @@ data class ControllerUiState(
     val refreshing: Boolean = false,
     val commandPending: Boolean = false,
     val theme: ThemePreference = ThemePreference.System,
+    val lan: LanResult = LanResult.Unsupported(null),
+    val lanPending: Boolean = false,
     val message: UiMessage? = null,
 )
 
 /** The screen does not mutate the service state: every success triggers a fresh API read. */
-class ControllerViewModel(private val application: Application, private val api: ZtApi) :
+class ControllerViewModel(private val application: Application, private val api: ZtApi, private val lan: LanStore) :
     androidx.lifecycle.ViewModel() {
     private val prefs = application.getSharedPreferences("controller_preferences", 0)
     private val mutableState = MutableStateFlow(ControllerUiState(theme = runCatching {
@@ -84,9 +89,11 @@ class ControllerViewModel(private val application: Application, private val api:
                     val status = async { api.request("GET", "/status") }
                     val networks = async { api.request("GET", "/network") }
                     val peers = async { api.request("GET", "/peer") }
+                    val link = async { lan.read() }
                     val s = status.await()
                     val n = networks.await()
                     val p = peers.await()
+                    mutableState.update { it.copy(lan = link.await()) }
                     when (s) {
                         is ApiResult.Success -> {
                             val parsed = ControllerParser.status(s.value as? Map<*, *> ?: emptyMap<String, Any?>())
@@ -153,6 +160,45 @@ class ControllerViewModel(private val application: Application, private val api:
         mutate(R.string.leave_success) { api.request("DELETE", controllerPath(normalized)) }
     }
 
+    fun setLan(enabled: Boolean, target: String, hotspot: String) {
+        val current = mutableState.value
+        if (current.lanPending) return
+        val status = (current.lan as? LanResult.Available)?.status
+        val safeTarget = target.matches(Regex("zt[A-Za-z0-9_.-]{1,13}"))
+        val safeHotspot = hotspot.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,14}"))
+        if (status == null || (enabled && (!safeTarget || !safeHotspot || target == hotspot ||
+                target !in status.targetCandidates || status.candidates.none { it.interfaceName == hotspot }))) {
+            message(string(R.string.lan_select_interfaces), MessageTone.Warning); return
+        }
+        val request = "lan-${System.nanoTime()}-${if (enabled) "on" else "off"}"
+        val command = if (enabled) "lan-on $request $target $hotspot" else "lan-off $request"
+        mutableState.update { it.copy(lanPending = true) }
+        viewModelScope.launch {
+            try {
+                val sent = withTimeoutOrNull(3500) { api.command(command) } ?: false
+                if (!sent) { message(string(R.string.module_not_ready), MessageTone.Warning); return@launch }
+                var latest: LanStatus? = null
+                var answered = false
+                for (attempt in 0 until 24) {
+                    kotlinx.coroutines.delay(250)
+                    latest = (lan.read() as? LanResult.Available)?.status ?: break
+                    if (latest?.request == request) { answered = true; break }
+                }
+                if (answered) latest?.let { mutableState.update { old -> old.copy(lan = LanResult.Available(it)) } }
+                if (!answered) message(string(R.string.lan_no_reply), MessageTone.Warning)
+                else if (enabled) message(string(if (latest?.effective == true) R.string.lan_enabled_success else R.string.lan_request_pending), MessageTone.Success)
+                else message(string(if (latest?.effective == false && !latest.waiting) R.string.lan_off_success else R.string.lan_request_pending), MessageTone.Success)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message(string(R.string.lan_unknown), MessageTone.Warning)
+            } finally {
+                mutableState.update { it.copy(lanPending = false) }
+                refresh()
+            }
+        }
+    }
+
     private fun mutate(success: Int, action: suspend () -> ApiResult<*>) {
         if (mutableState.value.commandPending) return
         mutableState.update { it.copy(commandPending = true) }
@@ -173,10 +219,10 @@ class ControllerViewModel(private val application: Application, private val api:
         }
     }
 
-    class Factory(private val app: Application, private val api: ZtApi) : ViewModelProvider.Factory {
+    class Factory(private val app: Application, private val api: ZtApi, private val lan: LanStore) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
-            ControllerViewModel(app, api) as T
+            ControllerViewModel(app, api, lan) as T
     }
 }
 
