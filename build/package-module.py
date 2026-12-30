@@ -25,7 +25,7 @@ def main() -> None:
     parser.add_argument("--variant", choices=("default", "sso"), default="default")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--module-dir", type=Path, default=repo / "magisk")
-    parser.add_argument("--output-dir", type=Path, default=repo.parent / "dist")
+    parser.add_argument("--output-dir", type=Path, default=repo / "dist")
     args = parser.parse_args()
 
     if args.variant == "sso" and (args.toolchain != "gcc" or args.arch != "aarch64"):
