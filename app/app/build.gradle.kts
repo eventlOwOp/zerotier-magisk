@@ -18,8 +18,18 @@ android {
 
     buildTypes {
         release {
-            // CI and local builds produce an unsigned APK. Never replace a
-            // published APK's signature with the Android debug key.
+            // CI and local builds are unsigned unless the release key is
+            // explicitly supplied from outside the repository. Never use a
+            // debug fallback for a published APK.
+            val keystore = providers.gradleProperty("ztReleaseKeystore").orNull
+            if (keystore != null) {
+                signingConfig = signingConfigs.create("release") {
+                    storeFile = file(keystore)
+                    storePassword = providers.gradleProperty("ztReleaseStorePassword").orNull
+                    keyAlias = providers.gradleProperty("ztReleaseKeyAlias").orNull
+                    keyPassword = providers.gradleProperty("ztReleaseKeyPassword").orNull
+                }
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
