@@ -1,0 +1,259 @@
+name: build modules
+
+on:
+  workflow_dispatch:
+    inputs:
+      channels:
+        description: ZeroTier source channels to build
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - stable
+          - nightly
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      stable_tag: ${{ steps.sources.outputs.stable_tag }}
+      stable_version: ${{ steps.sources.outputs.stable_version }}
+      stable_sha: ${{ steps.sources.outputs.stable_sha }}
+      nightly_branch: ${{ steps.sources.outputs.nightly_branch }}
+      nightly_sha: ${{ steps.sources.outputs.nightly_sha }}
+      matrix: ${{ steps.sources.outputs.matrix }}
+    steps:
+      - name: Resolve upstream release and development sources
+        id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNELS: ${{ inputs.channels }}
+        run: |
+          set -euo pipefail
+          release="$(gh api repos/zerotier/ZeroTierOne/releases/latest)"
+          stable_tag="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' <<< "$release")"
+          test "$(python3 -c 'import json,sys; x=json.load(sys.stdin); print(x["draft"] or x["prerelease"])' <<< "$release")" = False
+          python3 -c 'import re,sys; assert re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+",sys.argv[1])' "$stable_tag"
+          stable_version="${stable_tag#v}"
+          stable_sha="$(gh api "repos/zerotier/ZeroTierOne/commits/$stable_tag" --jq .sha)"
+          nightly_branch="$(gh api repos/zerotier/ZeroTierOne --jq .default_branch)"
+          nightly_sha="$(gh api "repos/zerotier/ZeroTierOne/commits/$nightly_branch" --jq .sha)"
+          test -n "$stable_sha"
+          test -n "$nightly_sha"
+          matrix="$(python3 - "$CHANNELS" <<'PY'
+          import json, sys
+          channels = {"both": ["stable", "nightly"], "stable": ["stable"], "nightly": ["nightly"]}[sys.argv[1]]
+          print(json.dumps({"include": [{"channel": c, "toolchain": t} for c in channels for t in ("ndk", "gcc")]}))
+          PY
+          )"
+          {
+            echo "stable_tag=$stable_tag"
+            echo "stable_version=$stable_version"
+            echo "stable_sha=$stable_sha"
+            echo "nightly_branch=$nightly_branch"
+            echo "nightly_sha=$nightly_sha"
+            echo "matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Stable: %s @ %s\nNightly: %s @ %s\n' "$stable_tag" "$stable_sha" "$nightly_branch" "$nightly_sha"
+
+  build:
+    name: ${{ matrix.channel }} / ${{ matrix.toolchain }}
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    env:
+      CHANNEL: ${{ matrix.channel }}
+      TOOLCHAIN: ${{ matrix.toolchain }}
+      STABLE_TAG: ${{ needs.resolve.outputs.stable_tag }}
+      STABLE_VERSION: ${{ needs.resolve.outputs.stable_version }}
+      STABLE_SHA: ${{ needs.resolve.outputs.stable_sha }}
+      NIGHTLY_BRANCH: ${{ needs.resolve.outputs.nightly_branch }}
+      NIGHTLY_SHA: ${{ needs.resolve.outputs.nightly_sha }}
+      NDK_VERSION: r28
+      API_VERSION: "28"
+    steps:
+      - name: Checkout zerotier-magisk
+        uses: actions/checkout@v4
+
+      - name: Prepare NDK toolchain
+        if: matrix.toolchain == 'ndk'
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip" -o ndk.zip
+          unzip -q ndk.zip "android-ndk-${NDK_VERSION}/toolchains/*"
+          rm ndk.zip
+
+      - name: Prepare GCC toolchains
+        if: matrix.toolchain == 'gcc'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          sudo apt-get update -o Acquire::Retries=2 -o Acquire::http::Timeout=20
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf \
+            g++-aarch64-linux-gnu g++-arm-linux-gnueabihf pkg-config
+          rustup target add aarch64-unknown-linux-gnu
+
+      - name: Fetch latest stable release source archive
+        if: matrix.channel == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir ZeroTierOne
+          curl -fsSL --retry 3 "https://github.com/zerotier/ZeroTierOne/archive/${STABLE_SHA}.tar.gz" -o stable.tar.gz
+          tar -xzf stable.tar.gz --strip-components=1 -C ZeroTierOne
+          rm stable.tar.gz
+          echo "SOURCE_REF=$STABLE_TAG" >> "$GITHUB_ENV"
+          echo "SOURCE_COMMIT=$STABLE_SHA" >> "$GITHUB_ENV"
+          echo "EXPECTED_VERSION=$STABLE_VERSION" >> "$GITHUB_ENV"
+
+      - name: Clone latest upstream development branch
+        if: matrix.channel == 'nightly'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --single-branch --branch "$NIGHTLY_BRANCH" https://github.com/zerotier/ZeroTierOne.git ZeroTierOne
+          actual="$(git -C ZeroTierOne rev-parse HEAD)"
+          test "$actual" = "$NIGHTLY_SHA"
+          echo "SOURCE_REF=$NIGHTLY_BRANCH" >> "$GITHUB_ENV"
+          echo "SOURCE_COMMIT=$NIGHTLY_SHA" >> "$GITHUB_ENV"
+          echo "EXPECTED_VERSION=" >> "$GITHUB_ENV"
+
+      - name: Validate source version and adapt module patches
+        run: |
+          set -euo pipefail
+          upstream_version="$(awk '/^#define ZEROTIER_ONE_VERSION_MAJOR / {m=$3} /^#define ZEROTIER_ONE_VERSION_MINOR / {n=$3} /^#define ZEROTIER_ONE_VERSION_REVISION / {r=$3} END {print m "." n "." r}' ZeroTierOne/version.h)"
+          test -n "$upstream_version"
+          if [ -n "$EXPECTED_VERSION" ]; then test "$upstream_version" = "$EXPECTED_VERSION"; fi
+          echo "UPSTREAM_VERSION=$upstream_version" >> "$GITHUB_ENV"
+          python3 build/patch.py "$TOOLCHAIN"
+          printf 'Source %s @ %s, upstream version %s\n' "$SOURCE_REF" "$SOURCE_COMMIT" "$upstream_version"
+
+      - name: Build NDK modules
+        if: matrix.toolchain == 'ndk'
+        run: |
+          set -euo pipefail
+          NDK_BIN="$PWD/android-ndk-${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$NDK_BIN:$PATH"
+          for arch in aarch64 armv7a; do
+            if [ "$arch" = aarch64 ]; then
+              TARGET=aarch64-linux-android${API_VERSION}
+            else
+              TARGET=armv7a-linux-androideabi${API_VERSION}
+            fi
+            make -C ZeroTierOne -f make-linux.mk \
+              ext/libnatpmp/natpmp.o ext/libnatpmp/getgateway.o \
+              ext/miniupnpc/connecthostport.o ext/miniupnpc/igd_desc_parse.o \
+              ext/miniupnpc/minisoap.o ext/miniupnpc/minissdpc.o ext/miniupnpc/miniupnpc.o \
+              ext/miniupnpc/miniwget.o ext/miniupnpc/minixml.o ext/miniupnpc/portlistingparse.o \
+              ext/miniupnpc/receivedata.o ext/miniupnpc/upnpcommands.o ext/miniupnpc/upnpdev.o \
+              ext/miniupnpc/upnperrors.o ext/miniupnpc/upnpreplyparse.o \
+              ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 CC="$TARGET-clang" CXX="$TARGET-clang++" \
+              DEFS="-D__GLIBC__=0"
+            mkdir -p "deps/$arch"
+            "$NDK_BIN/llvm-ar" rcs "deps/$arch/libnatpmp.a" ZeroTierOne/ext/libnatpmp/natpmp.o ZeroTierOne/ext/libnatpmp/getgateway.o
+            "$NDK_BIN/llvm-ar" rcs "deps/$arch/libminiupnpc.a" ZeroTierOne/ext/miniupnpc/*.o
+            make -C ZeroTierOne clean
+          done
+
+          for arch in aarch64 armv7a; do
+            if [ "$arch" = aarch64 ]; then
+              CC=aarch64-linux-android${API_VERSION}-clang
+              CXX=aarch64-linux-android${API_VERSION}-clang++
+              package_arch=aarch64
+            else
+              CC=armv7a-linux-androideabi${API_VERSION}-clang
+              CXX=armv7a-linux-androideabi${API_VERSION}-clang++
+              package_arch=arm
+            fi
+            make -C ZeroTierOne clean
+            make -C ZeroTierOne --silent -j "$(nproc)" ZT_DEBUG=0 ZT_SSO_SUPPORTED=0 CC="$CC" CXX="$CXX" \
+              DEFS="-D__GLIBC__=0" \
+              EXTRA_DEPS="$PWD/deps/$arch/libnatpmp.a $PWD/deps/$arch/libminiupnpc.a"
+            cp ZeroTierOne/zerotier-one "$RUNNER_TEMP/zerotier-one-$package_arch"
+            python3 build/package-module.py --channel "$CHANNEL" --upstream-version "$UPSTREAM_VERSION" \
+              --source-ref "$SOURCE_REF" --source-commit "$SOURCE_COMMIT" --module-commit "$GITHUB_SHA" \
+              --toolchain ndk --arch "$package_arch" --variant default \
+              --binary "$RUNNER_TEMP/zerotier-one-$package_arch"
+          done
+
+      - name: Build GCC modules
+        if: matrix.toolchain == 'gcc'
+        run: |
+          set -euo pipefail
+          export CC=aarch64-linux-gnu-gcc
+          export CXX=aarch64-linux-gnu-g++
+          make -C ZeroTierOne clean
+          make -C ZeroTierOne --silent -j "$(nproc)" ZT_SSO_SUPPORTED=0 ZT_STATIC=1 ZT_DEBUG=0 CC="$CC" CXX="$CXX"
+          cp ZeroTierOne/zerotier-one "$RUNNER_TEMP/zerotier-one-aarch64"
+          python3 build/package-module.py --channel "$CHANNEL" --upstream-version "$UPSTREAM_VERSION" \
+            --source-ref "$SOURCE_REF" --source-commit "$SOURCE_COMMIT" --module-commit "$GITHUB_SHA" \
+            --toolchain gcc --arch aarch64 --variant default \
+            --binary "$RUNNER_TEMP/zerotier-one-aarch64"
+
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$CC"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_AR=aarch64-linux-gnu-ar
+          export CC_aarch64_unknown_linux_gnu="$CC"
+          export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+          export RANLIB_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ranlib
+          make -C ZeroTierOne clean
+          make -C ZeroTierOne --silent -j "$(nproc)" ZT_STATIC=1 ZT_DEBUG=0 CC="$CC" CXX="$CXX" \
+            ZT_CARGO_FLAGS="--release --target aarch64-unknown-linux-gnu"
+          cp ZeroTierOne/zerotier-one "$RUNNER_TEMP/zerotier-one-aarch64-sso"
+          python3 build/package-module.py --channel "$CHANNEL" --upstream-version "$UPSTREAM_VERSION" \
+            --source-ref "$SOURCE_REF" --source-commit "$SOURCE_COMMIT" --module-commit "$GITHUB_SHA" \
+            --toolchain gcc --arch aarch64 --variant sso \
+            --binary "$RUNNER_TEMP/zerotier-one-aarch64-sso"
+
+          export CC=arm-linux-gnueabihf-gcc
+          export CXX=arm-linux-gnueabihf-g++
+          export CFLAGS="-mfloat-abi=hard -march=armv7-a -marm -mfpu=vfp"
+          export CXXFLAGS="-mfloat-abi=hard -march=armv7-a -marm -mfpu=vfp -fexceptions"
+          make -C ZeroTierOne clean
+          make -C ZeroTierOne --silent -j "$(nproc)" ZT_SSO_SUPPORTED=0 ZT_STATIC=1 ZT_DEBUG=0 CC="$CC" CXX="$CXX"
+          cp ZeroTierOne/zerotier-one "$RUNNER_TEMP/zerotier-one-arm"
+          python3 build/package-module.py --channel "$CHANNEL" --upstream-version "$UPSTREAM_VERSION" \
+            --source-ref "$SOURCE_REF" --source-commit "$SOURCE_COMMIT" --module-commit "$GITHUB_SHA" \
+            --toolchain gcc --arch arm --variant default \
+            --binary "$RUNNER_TEMP/zerotier-one-arm"
+
+      - name: Upload channel and toolchain artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerotier-modules-${{ matrix.channel }}-${{ matrix.toolchain }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  bundle:
+    name: bundle modules
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all module zips
+        uses: actions/download-artifact@v4
+        with:
+          pattern: zerotier-modules-*
+          path: dist
+          merge-multiple: true
+      - name: Add checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -gt 0
+          sha256sum *.zip | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Upload bundled modules
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerotier-magisk-modules-${{ github.run_id }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
