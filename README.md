@@ -129,7 +129,7 @@ The experimental **LAN link** tab now has an explicit opt-in flow inspired by
 One **Actions → build modules → Run workflow** run can build `both` channels, or just `stable` / `nightly`:
 
 - **stable** uses the GitHub **latest published, non-prerelease** ZeroTierOne release: the resolver reads its tag and commit, then downloads that commit's source archive. It never checks out the default development branch. Artifacts use names such as `zerotier-magisk-v1.16.2-aarch64-ndk.zip`.
-- **nightly** tracks ZeroTierOne's GitHub default branch (`dev` at the time of writing). Its artifacts and module version include the short upstream commit, e.g. `zerotier-magisk-nightly-899352e-aarch64-ndk.zip` / `v1.16.2-nightly.899352e`. This is a manually triggered snapshot, not a schedule.
+- **nightly** tracks ZeroTierOne's GitHub default branch (`dev` at the time of writing). Its artifacts and module version include the UTC build date and short upstream commit, e.g. `zerotier-magisk-nightly-20261230-899352e-aarch64-ndk.zip` / `v1.16.2-nightly.20261230.899352e`. This is a manually triggered snapshot, not a schedule.
 
 Each channel builds AArch64 / ARM NDK, AArch64 / ARM GCC and AArch64 GCC SSO modules. The bundle artifact includes `source.txt` in every zip (channel, upstream commit, source link and module commit) and `SHA256SUMS.txt` for the set. An upstream source change or failed module patch fails that job; do not assume a workflow named “build” means every future nightly is compatible.
 

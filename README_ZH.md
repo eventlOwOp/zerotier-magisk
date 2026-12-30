@@ -129,7 +129,7 @@ ZeroTier 可执行文件和操作的 Shell 脚本放在 `/data/adb/zerotier/` �
 在 **Actions → build modules → Run workflow** 中，可以一次构建 `both`，也可以只构建 `stable` 或 `nightly`：
 
 - **stable** 只取 GitHub 上**最新的正式 Release（非预发布）** ZeroTierOne：工作流先读取其 tag 和提交，再下载该提交的源码归档，不 clone 默认开发分支。产物名类似 `zerotier-magisk-v1.16.2-aarch64-ndk.zip`。
-- **nightly** 跟踪 ZeroTierOne 的 GitHub 默认分支（目前是 `dev`）。产物名和模块内版本都带上游短提交号，例如 `zerotier-magisk-nightly-899352e-aarch64-ndk.zip` / `v1.16.2-nightly.899352e`。它是手动触发的快照，不是定时任务。
+- **nightly** 跟踪 ZeroTierOne 的 GitHub 默认分支（目前是 `dev`）。产物名和模块内版本都带 UTC 构建日期和上游短提交号，例如 `zerotier-magisk-nightly-20261230-899352e-aarch64-ndk.zip` / `v1.16.2-nightly.20261230.899352e`。它是手动触发的快照，不是定时任务。
 
 每个通道都会构建 AArch64 / ARM 的 NDK、AArch64 / ARM 的 GCC，以及 AArch64 GCC SSO 模块。汇总包中的每个 zip 都带 `source.txt`（通道、上游提交、源码链接、模块提交），并附 `SHA256SUMS.txt`。上游源码变化或模块补丁失败会使相应任务失败；不要认为名称为“build”的工作流能保证未来每个 nightly 都兼容。
 

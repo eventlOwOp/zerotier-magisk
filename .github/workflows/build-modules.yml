@@ -25,6 +25,7 @@ jobs:
       stable_sha: ${{ steps.sources.outputs.stable_sha }}
       nightly_branch: ${{ steps.sources.outputs.nightly_branch }}
       nightly_sha: ${{ steps.sources.outputs.nightly_sha }}
+      build_date: ${{ steps.sources.outputs.build_date }}
       matrix: ${{ steps.sources.outputs.matrix }}
     steps:
       - name: Resolve upstream release and development sources
@@ -42,6 +43,7 @@ jobs:
           stable_sha="$(gh api "repos/zerotier/ZeroTierOne/commits/$stable_tag" --jq .sha)"
           nightly_branch="$(gh api repos/zerotier/ZeroTierOne --jq .default_branch)"
           nightly_sha="$(gh api "repos/zerotier/ZeroTierOne/commits/$nightly_branch" --jq .sha)"
+          build_date="$(date -u +%Y%m%d)"
           test -n "$stable_sha"
           test -n "$nightly_sha"
           matrix="$(python3 - "$CHANNELS" <<'PY'
@@ -56,6 +58,7 @@ jobs:
             echo "stable_sha=$stable_sha"
             echo "nightly_branch=$nightly_branch"
             echo "nightly_sha=$nightly_sha"
+            echo "build_date=$build_date"
             echo "matrix=$matrix"
           } >> "$GITHUB_OUTPUT"
           printf 'Stable: %s @ %s\nNightly: %s @ %s\n' "$stable_tag" "$stable_sha" "$nightly_branch" "$nightly_sha"
@@ -76,6 +79,7 @@ jobs:
       STABLE_SHA: ${{ needs.resolve.outputs.stable_sha }}
       NIGHTLY_BRANCH: ${{ needs.resolve.outputs.nightly_branch }}
       NIGHTLY_SHA: ${{ needs.resolve.outputs.nightly_sha }}
+      BUILD_DATE: ${{ needs.resolve.outputs.build_date }}
       NDK_VERSION: r28
       API_VERSION: "28"
     steps:
@@ -180,6 +184,7 @@ jobs:
             cp ZeroTierOne/zerotier-one "$RUNNER_TEMP/zerotier-one-$package_arch"
             python3 build/package-module.py --channel "$CHANNEL" --upstream-version "$UPSTREAM_VERSION" \
               --source-ref "$SOURCE_REF" --source-commit "$SOURCE_COMMIT" --module-commit "$GITHUB_SHA" \
+              --build-date "$BUILD_DATE" \
               --toolchain ndk --arch "$package_arch" --variant default \
               --binary "$RUNNER_TEMP/zerotier-one-$package_arch"
           done
@@ -195,6 +200,7 @@ jobs:
           cp ZeroTierOne/zerotier-one "$RUNNER_TEMP/zerotier-one-aarch64"
           python3 build/package-module.py --channel "$CHANNEL" --upstream-version "$UPSTREAM_VERSION" \
             --source-ref "$SOURCE_REF" --source-commit "$SOURCE_COMMIT" --module-commit "$GITHUB_SHA" \
+            --build-date "$BUILD_DATE" \
             --toolchain gcc --arch aarch64 --variant default \
             --binary "$RUNNER_TEMP/zerotier-one-aarch64"
 
@@ -209,6 +215,7 @@ jobs:
           cp ZeroTierOne/zerotier-one "$RUNNER_TEMP/zerotier-one-aarch64-sso"
           python3 build/package-module.py --channel "$CHANNEL" --upstream-version "$UPSTREAM_VERSION" \
             --source-ref "$SOURCE_REF" --source-commit "$SOURCE_COMMIT" --module-commit "$GITHUB_SHA" \
+            --build-date "$BUILD_DATE" \
             --toolchain gcc --arch aarch64 --variant sso \
             --binary "$RUNNER_TEMP/zerotier-one-aarch64-sso"
 
@@ -221,6 +228,7 @@ jobs:
           cp ZeroTierOne/zerotier-one "$RUNNER_TEMP/zerotier-one-arm"
           python3 build/package-module.py --channel "$CHANNEL" --upstream-version "$UPSTREAM_VERSION" \
             --source-ref "$SOURCE_REF" --source-commit "$SOURCE_COMMIT" --module-commit "$GITHUB_SHA" \
+            --build-date "$BUILD_DATE" \
             --toolchain gcc --arch arm --variant default \
             --binary "$RUNNER_TEMP/zerotier-one-arm"
 

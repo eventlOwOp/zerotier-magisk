@@ -18,6 +18,7 @@ def main() -> None:
     parser.add_argument("--upstream-version", required=True)
     parser.add_argument("--source-ref", required=True)
     parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--build-date", required=True, help="UTC build date, YYYYMMDD")
     parser.add_argument("--module-commit", required=True)
     parser.add_argument("--toolchain", choices=("ndk", "gcc"), required=True)
     parser.add_argument("--arch", choices=("aarch64", "arm"), required=True)
@@ -31,6 +32,8 @@ def main() -> None:
         parser.error("the SSO variant is only supported for AArch64 GCC")
     if not args.binary.is_file():
         parser.error(f"missing ZeroTier binary: {args.binary}")
+    if len(args.build_date) != 8 or not args.build_date.isdigit():
+        parser.error("build date must be eight digits, YYYYMMDD")
 
     version = args.upstream_version.removeprefix("v")
     short = args.source_commit[:7]
@@ -40,9 +43,9 @@ def main() -> None:
         description = f"ZeroTier {version} release, {args.toolchain.upper()} {args.arch}"
         source_url = f"https://github.com/zerotier/ZeroTierOne/archive/{args.source_commit}.tar.gz"
     else:
-        label = f"nightly-{short}"
-        module_version = f"v{version}-nightly.{short}"
-        description = f"ZeroTier nightly {short}, upstream {args.source_ref}, {args.toolchain.upper()} {args.arch}"
+        label = f"nightly-{args.build_date}-{short}"
+        module_version = f"v{version}-nightly.{args.build_date}.{short}"
+        description = f"ZeroTier nightly {args.build_date} {short}, upstream {args.source_ref}, {args.toolchain.upper()} {args.arch}"
         source_url = f"https://github.com/zerotier/ZeroTierOne/commit/{args.source_commit}"
 
     filename = f"zerotier-magisk-{label}-{args.arch}-{args.toolchain}"
@@ -80,6 +83,7 @@ def main() -> None:
                     f"upstream_source={source_url}",
                     f"module_repository=https://github.com/eventlOwOp/zerotier-magisk",
                     f"module_commit={args.module_commit}",
+                    f"build_date_utc={args.build_date}",
                     f"toolchain={args.toolchain}",
                     f"arch={args.arch}",
                     f"variant={args.variant}",
